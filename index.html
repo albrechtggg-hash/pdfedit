@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PaperCraft PDF - ブラウザで動く洗練されたPDF編集ツール</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Noto+Sans+JP:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <!-- FontAwesome Icon -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Main Style Sheet -->
+    <link rel="stylesheet" href="style.css">
+    
+    <!-- PDF Libraries from CDN -->
+    <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+</head>
+<body>
+    <div class="app-container">
+        <!-- Background decorative glowing orbs -->
+        <div class="bg-glow glow-1"></div>
+        <div class="bg-glow glow-2"></div>
+
+        <!-- Header -->
+        <header class="app-header">
+            <div class="header-logo">
+                <div class="logo-icon">
+                    <i class="fa-solid fa-file-pdf"></i>
+                </div>
+                <div class="logo-text">
+                    <h1>PaperCraft <span>PDF</span></h1>
+                    <p>Web-based PDF Editor & Composer</p>
+                </div>
+            </div>
+            <div class="header-actions">
+                <a href="https://github.com" target="_blank" class="github-btn" id="github-link">
+                    <i class="fa-brands fa-github"></i> GitHubで共有
+                </a>
+            </div>
+        </header>
+
+        <!-- Main Body -->
+        <main class="app-main">
+            <!-- Left Side: Controls -->
+            <section class="control-panel glass">
+                <!-- File Upload / Dropzone -->
+                <div class="dropzone-container" id="dropzone-container">
+                    <div class="dropzone" id="pdf-dropzone">
+                        <input type="file" id="pdf-file-input" accept=".pdf" class="file-input">
+                        <div class="dropzone-content">
+                            <i class="fa-solid fa-cloud-arrow-up upload-icon"></i>
+                            <h3>PDFファイルをドラッグ＆ドロップ</h3>
+                            <p>またはファイルを選択（最大100MB）</p>
+                        </div>
+                    </div>
+                    <!-- Uploaded File Info (Hidden by default) -->
+                    <div class="file-info-bar hidden" id="file-info-bar">
+                        <div class="file-details">
+                            <i class="fa-solid fa-file-pdf file-icon"></i>
+                            <div class="file-meta">
+                                <span class="file-name" id="src-file-name">document.pdf</span>
+                                <span class="file-size" id="src-file-size">0.0 MB</span>
+                            </div>
+                        </div>
+                        <button type="button" class="remove-file-btn" id="remove-file-btn" title="ファイルをクリア">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Editor Operations (Disabled by default until file is uploaded) -->
+                <div class="editor-section disabled" id="editor-section">
+                    <div class="section-title">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i>
+                        <h2>編集指示パネル</h2>
+                    </div>
+
+                    <!-- Operation Tabs -->
+                    <div class="operation-tabs">
+                        <button type="button" class="tab-btn active" data-tab="tab-text">
+                            <i class="fa-solid fa-font"></i> 文字追加
+                        </button>
+                        <button type="button" class="tab-btn" data-tab="tab-pages">
+                            <i class="fa-solid fa-scissors"></i> ページ整理・分割
+                        </button>
+                        <button type="button" class="tab-btn" data-tab="tab-merge">
+                            <i class="fa-solid fa-file-medical"></i> PDF結合
+                        </button>
+                    </div>
+
+                    <!-- Tab Contents -->
+                    <div class="tab-contents">
+                        <!-- Tab: Text Insertion -->
+                        <div class="tab-pane active" id="tab-text">
+                            <div class="form-group">
+                                <label for="text-content">追加する文字列</label>
+                                <textarea id="text-content" rows="2" placeholder="ここにテキストを入力してください..."></textarea>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group col-6">
+                                    <label for="text-page">対象ページ</label>
+                                    <select id="text-page">
+                                        <option value="1">1 ページ</option>
+                                    </select>
+                                </div>
+                                <div class="form-group col-6">
+                                    <label for="text-size">文字サイズ (px)</label>
+                                    <input type="number" id="text-size" value="24" min="8" max="72">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group col-6">
+                                    <label for="text-color">文字色</label>
+                                    <div class="color-picker-wrapper">
+                                        <input type="color" id="text-color" value="#4f46e5">
+                                        <span class="color-hex">#4f46e5</span>
+                                    </div>
+                                </div>
+                                <div class="form-group col-6">
+                                    <label>配置方法</label>
+                                    <div class="radio-group">
+                                        <label class="radio-label">
+                                            <input type="radio" name="text-pos-type" value="preset" checked>
+                                            簡易配置
+                                        </label>
+                                        <label class="radio-label">
+                                            <input type="radio" name="text-pos-type" value="coords">
+                                            座標指定 (X, Y)
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- Position: Preset -->
+                            <div class="pos-config" id="pos-preset-config">
+                                <label>配置位置</label>
+                                <div class="preset-grid">
+                                    <button type="button" class="preset-btn" data-pos="top-left">左上</button>
+                                    <button type="button" class="preset-btn" data-pos="top-center">上中央</button>
+                                    <button type="button" class="preset-btn" data-pos="top-right">右上</button>
+                                    <button type="button" class="preset-btn" data-pos="middle-left">左中</button>
+                                    <button type="button" class="preset-btn active" data-pos="middle-center">中央</button>
+                                    <button type="button" class="preset-btn" data-pos="middle-right">右中</button>
+                                    <button type="button" class="preset-btn" data-pos="bottom-left">左下</button>
+                                    <button type="button" class="preset-btn" data-pos="bottom-center">下中央</button>
+                                    <button type="button" class="preset-btn" data-pos="bottom-right">右下</button>
+                                </div>
+                            </div>
+
+                            <!-- Position: Coordinates -->
+                            <div class="pos-config hidden" id="pos-coords-config">
+                                <div class="form-row">
+                                    <div class="form-group col-6">
+                                        <label for="text-x">X 座標 (px)</label>
+                                        <input type="number" id="text-x" value="100" min="0">
+                                    </div>
+                                    <div class="form-group col-6">
+                                        <label for="text-y">Y 座標 (px)</label>
+                                        <input type="number" id="text-y" value="100" min="0">
+                                    </div>
+                                </div>
+                                <p class="help-text"><i class="fa-solid fa-circle-info"></i> PDFの左下を原点 (0, 0) とします。プレビュー上をクリックして位置を指定することも可能です。</p>
+                            </div>
+                        </div>
+
+                        <!-- Tab: Pages Organizer (Delete & Split) -->
+                        <div class="tab-pane" id="tab-pages">
+                            <div class="form-group">
+                                <label>出力するページ範囲を指定</label>
+                                <input type="text" id="pages-range" placeholder="例: 1-3, 5 (空欄は全ページ)">
+                                <p class="help-text"><i class="fa-solid fa-circle-info"></i> カンマ区切りやハイフンでの範囲指定が可能です。指定以外のページは削除（除外）されます。</p>
+                            </div>
+                            <div class="form-group">
+                                <label>ページ選択リスト</label>
+                                <div class="page-checkbox-list" id="page-checkbox-list">
+                                    <!-- Dynamic list of checkboxes for quick exclusion -->
+                                    <p class="empty-list-text">PDFを読み込むとページ一覧が表示されます</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Tab: Merge PDFs -->
+                        <div class="tab-pane" id="tab-merge">
+                            <div class="form-group">
+                                <label>結合する2つ目のPDFファイル</label>
+                                <div class="merge-dropzone" id="merge-dropzone">
+                                    <input type="file" id="merge-file-input" accept=".pdf" class="file-input">
+                                    <div class="merge-dropzone-content">
+                                        <i class="fa-solid fa-file-medical upload-icon"></i>
+                                        <h4>結合用PDFファイルを選択</h4>
+                                        <p>元のPDFの末尾に全ページが追加されます</p>
+                                    </div>
+                                </div>
+                                <!-- Merge File Info (Hidden by default) -->
+                                <div class="file-info-bar hidden" id="merge-file-info-bar">
+                                    <div class="file-details">
+                                        <i class="fa-solid fa-file-circle-plus file-icon"></i>
+                                        <div class="file-meta">
+                                            <span class="file-name" id="merge-file-name">append.pdf</span>
+                                            <span class="file-size" id="merge-file-size">0.0 MB</span>
+                                        </div>
+                                    </div>
+                                    <button type="button" class="remove-file-btn" id="remove-merge-file-btn" title="ファイルをクリア">
+                                        <i class="fa-solid fa-xmark"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Action Controls -->
+                    <div class="action-controls">
+                        <button type="button" class="action-btn secondary-btn" id="reset-changes-btn">
+                            <i class="fa-solid fa-rotate-left"></i> 変更をリセット
+                        </button>
+                        <button type="button" class="action-btn primary-btn pulse" id="apply-changes-btn">
+                            <i class="fa-solid fa-gears"></i> 編集を適用する
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Right Side: Preview & Review -->
+            <section class="preview-panel glass">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <i class="fa-solid fa-eye"></i>
+                        <h2>リアルタイムプレビュー</h2>
+                    </div>
+                    <!-- View Mode Toggle -->
+                    <div class="preview-tabs">
+                        <button type="button" class="preview-tab-btn active" id="btn-preview-original">
+                            <i class="fa-solid fa-file"></i> 編集前
+                        </button>
+                        <button type="button" class="preview-tab-btn disabled" id="btn-preview-edited">
+                            <i class="fa-solid fa-square-check"></i> 編集後 (レビュー)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Preview Area -->
+                <div class="preview-viewport" id="preview-viewport">
+                    <div class="welcome-screen" id="welcome-screen">
+                        <div class="welcome-content">
+                            <div class="animated-icon">
+                                <i class="fa-regular fa-file-pdf"></i>
+                            </div>
+                            <h2>ファイルを読み込んでください</h2>
+                            <p>左側のパネルからPDFファイルをアップロードすると、ここに高精度のプレビューが表示され、編集操作が可能になります。</p>
+                        </div>
+                    </div>
+
+                    <!-- PDF Render Container (Hidden by default) -->
+                    <div class="pdf-container hidden" id="pdf-render-container">
+                        <!-- Canvas elements will be rendered here dynamically -->
+                    </div>
+
+                    <!-- Loading Overlay -->
+                    <div class="loading-overlay hidden" id="loading-overlay">
+                        <div class="spinner"></div>
+                        <p id="loading-text">PDFを処理中...</p>
+                    </div>
+                </div>
+
+                <!-- Footer Operations (Visible when edited PDF is ready) -->
+                <div class="preview-footer hidden" id="preview-footer">
+                    <div class="status-badge" id="status-badge">
+                        <i class="fa-solid fa-circle-check"></i> 編集完了 (レビュー可能)
+                    </div>
+                    <button type="button" class="download-btn" id="download-pdf-btn">
+                        <i class="fa-solid fa-download"></i> 編集後のPDFを保存する
+                    </button>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Main Logic Script -->
+    <script src="app.js"></script>
+</body>
+</html>
