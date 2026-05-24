@@ -17,6 +17,9 @@ const state = {
     selectedPageNum: 1,      // Target page for text addition
     clickedCoords: null,     // Track coordinate-based clicks on Canvas
     textPresetPosition: 'middle-center', // Selected preset position
+    
+    // Japanese Font Data
+    japaneseFontBytes: null, // Holds IPAexGothic font arrayBuffer
 };
 
 // UI Element References
@@ -87,6 +90,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupMergeDropzone();
     setupActions();
     setupGitHubLink();
+    loadJapaneseFont(); // Start loading Japanese font in background
 });
 
 // Update GitHub link to present folder path dynamically if possible
@@ -96,6 +100,21 @@ function setupGitHubLink() {
         // Just standard prevent default if they want to click it directly.
         // It provides information that they can commit this to their Git.
     });
+}
+
+// Background loading of Japanese TrueType Font
+async function loadJapaneseFont() {
+    try {
+        // Fetch IPAexGothic from a stable CDN (approx. 4MB)
+        const fontUrl = 'https://cdn.jsdelivr.net/npm/@chpiron/pdf-lib-japanese-fonts@1.0.0/fonts/IPAexGothic.ttf';
+        const response = await fetch(fontUrl);
+        if (!response.ok) throw new Error('Font download failed');
+        const arrayBuffer = await response.arrayBuffer();
+        state.japaneseFontBytes = new Uint8Array(arrayBuffer);
+        console.log('Japanese font loaded successfully.');
+    } catch (err) {
+        console.error('日本語フォントの読み込みに失敗しました:', err);
+    }
 }
 
 // --- File Import (Drag & Drop) ---
@@ -668,8 +687,15 @@ async function applyPdfModifications() {
                 const hexColor = elements.textColor.value;
                 const rgb = hexToRgb(hexColor);
                 
-                // Embed standard font (Helvetica)
-                const helveticaFont = await pdfDoc.embedFont(PDFLib.StandardFonts.Helvetica);
+                // Embed Japanese font if available, fallback to Helvetica
+                let customFont;
+                if (state.japaneseFontBytes) {
+                    // Register fontkit
+                    pdfDoc.registerFontkit(fontkit);
+                    customFont = await pdfDoc.embedFont(state.japaneseFontBytes);
+                } else {
+                    customFont = await pdfDoc.embedFont(PDFLib.StandardFonts.Helvetica);
+                }
                 
                 // Position calculations
                 let x = 100;
@@ -678,8 +704,8 @@ async function applyPdfModifications() {
                 const posType = document.querySelector('input[name="text-pos-type"]:checked').value;
                 if (posType === 'preset') {
                     // Approximate text size calculations
-                    const textWidth = helveticaFont.widthOfTextAtSize(text, size);
-                    const textHeight = size; // Helvetica standard height approx
+                    const textWidth = customFont.widthOfTextAtSize(text, size);
+                    const textHeight = size; // standard height approx
                     
                     const padding = 25;
                     switch (state.textPresetPosition) {
@@ -730,7 +756,7 @@ async function applyPdfModifications() {
                     x: x,
                     y: y,
                     size: size,
-                    font: helveticaFont,
+                    font: customFont,
                     color: PDFLib.rgb(rgb.r, rgb.g, rgb.b)
                 });
             }
