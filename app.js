@@ -158,7 +158,8 @@ async function handlePdfUpload(file) {
         state.editedPdfBytes = null; // reset output
         
         // Load in PDF.js for rendering
-        state.originalPdfDoc = await pdfjsLib.getDocument({ data: state.originalPdfBytes }).promise;
+        // Use .slice() to copy the buffer and avoid ownership transfer to Web Worker
+        state.originalPdfDoc = await pdfjsLib.getDocument({ data: state.originalPdfBytes.slice() }).promise;
         state.editedPdfDoc = null;
         
         // Populate UI
@@ -803,7 +804,8 @@ async function applyPdfModifications() {
         state.editedPdfBytes = await pdfDoc.save();
         
         // Re-load in PDF.js for render previewing
-        state.editedPdfDoc = await pdfjsLib.getDocument({ data: state.editedPdfBytes }).promise;
+        // Use .slice() to copy the buffer and avoid ownership transfer to Web Worker
+        state.editedPdfDoc = await pdfjsLib.getDocument({ data: state.editedPdfBytes.slice() }).promise;
         
         // Transition to Edited Tab and View
         elements.btnPreviewEdited.classList.remove('disabled');
