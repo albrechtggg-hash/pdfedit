@@ -104,16 +104,20 @@ function setupGitHubLink() {
 
 // Background loading of Japanese TrueType Font
 async function loadJapaneseFont() {
+    if (state.japaneseFontBytes) return true; // Already loaded
+    
     try {
         // Fetch IPAexGothic from a stable CDN (approx. 4MB)
         const fontUrl = 'https://cdn.jsdelivr.net/npm/@chpiron/pdf-lib-japanese-fonts@1.0.0/fonts/IPAexGothic.ttf';
         const response = await fetch(fontUrl);
-        if (!response.ok) throw new Error('Font download failed');
+        if (!response.ok) throw new Error('Font download failed with status ' + response.status);
         const arrayBuffer = await response.arrayBuffer();
         state.japaneseFontBytes = new Uint8Array(arrayBuffer);
         console.log('Japanese font loaded successfully.');
+        return true;
     } catch (err) {
         console.error('日本語フォントの読み込みに失敗しました:', err);
+        return false;
     }
 }
 
@@ -666,6 +670,22 @@ function hexToRgb(hex) {
 // Master execution method using PDF-lib
 async function applyPdfModifications() {
     if (!state.originalPdfBytes) return;
+    
+    // Check if text has Japanese characters
+    const text = elements.textContent.value.trim();
+    const hasJapanese = /[^\x00-\x7F]/.test(text);
+    
+    // Proactively download font if text contains Japanese and font is not loaded yet
+    if (text && hasJapanese && !state.japaneseFontBytes) {
+        showLoading('日本語フォントをダウンロード中（初回のみ数秒かかります）...');
+        const loaded = await loadJapaneseFont();
+        hideLoading();
+        
+        if (!loaded) {
+            alert('日本語フォント（IPAexGothic）の読み込みに失敗しました。\nネットワーク接続がオフラインであるか、CORS制約によりブロックされた可能性があります。\n\n対策：\n1. しばらく時間を置いてから再度お試しください。\n2. 半角英数字（アルファベット、数字）のみの入力に切り替えてください。');
+            return; // Abort
+        }
+    }
     
     showLoading('PDFに変更を適用しています...');
     
