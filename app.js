@@ -80,6 +80,10 @@ const elements = {
     previewFooter: document.getElementById('preview-footer'),
     downloadBtn: document.getElementById('download-pdf-btn'),
     githubLink: document.getElementById('github-link'),
+    
+    // Japanese Font Upload UI
+    fontFileInput: document.getElementById('font-file-input'),
+    fontStatusBadge: document.getElementById('font-status-badge'),
 };
 
 // --- Setup Event Listeners ---
@@ -90,6 +94,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupMergeDropzone();
     setupActions();
     setupGitHubLink();
+    setupFontUpload(); // Handle manual font selection
     loadJapaneseFont(); // Start loading Japanese font in background
 });
 
@@ -102,23 +107,93 @@ function setupGitHubLink() {
     });
 }
 
+// Setup manual font upload handler
+function setupFontUpload() {
+    elements.fontFileInput.addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        
+        showLoading('フォントファイルを読み込んでいます...');
+        try {
+            const arrayBuffer = await file.arrayBuffer();
+            state.japaneseFontBytes = new Uint8Array(arrayBuffer);
+            updateFontStatusUI(true, '手動読込済');
+            console.log('Manual font loaded: ' + file.name);
+        } catch (err) {
+            console.error('手動フォント読込エラー:', err);
+            alert('フォントファイルの読み込みに失敗しました。');
+            updateFontStatusUI(false, '読込失敗');
+        } finally {
+            hideLoading();
+        }
+    });
+}
+
+// Update font status badge UI
+function updateFontStatusUI(isLoaded, labelText) {
+    const badge = elements.fontStatusBadge;
+    if (isLoaded) {
+        badge.textContent = labelText || '読込済';
+        badge.classList.add('loaded');
+    } else {
+        badge.textContent = labelText || '未読込';
+        badge.classList.remove('loaded');
+    }
+}
+
+// Helper: fetch with timeout (prevents endless loading screen on network lock)
+async function fetchWithTimeout(resource, options = {}) {
+    const { timeout = 5000 } = options; // Default 5 seconds timeout
+    
+    const controller = new AbortController();
+    const id = setTimeout(() => controller.abort(), timeout);
+    
+    try {
+        const response = await fetch(resource, {
+            ...options,
+            signal: controller.signal
+        });
+        clearTimeout(id);
+        return response;
+    } catch (error) {
+        clearTimeout(id);
+        throw error;
+    }
+}
+
 // Background loading of Japanese TrueType Font
 async function loadJapaneseFont() {
     if (state.japaneseFontBytes) return true; // Already loaded
     
-    try {
-        // Fetch IPAexGothic from a stable CDN (approx. 4MB)
-        const fontUrl = 'https://cdn.jsdelivr.net/npm/@chpiron/pdf-lib-japanese-fonts@1.0.0/fonts/IPAexGothic.ttf';
-        const response = await fetch(fontUrl);
-        if (!response.ok) throw new Error('Font download failed with status ' + response.status);
-        const arrayBuffer = await response.arrayBuffer();
-        state.japaneseFontBytes = new Uint8Array(arrayBuffer);
-        console.log('Japanese font loaded successfully.');
-        return true;
-    } catch (err) {
-        console.error('日本語フォントの読み込みに失敗しました:', err);
-        return false;
+    // Multiple CDN sources to prevent DNS/CORS blocks
+    const sources = [
+        'https://cdn.jsdelivr.net/npm/@chpiron/pdf-lib-japanese-fonts@1.0.0/fonts/IPAexGothic.ttf', // Primary: IPAex Gothic
+        'https://fonts.gstatic.com/s/notosansjp/v52/-oxzgrpxgTSB6b3dPHur2uybce0.ttf' // Backup: Noto Sans JP from Google (High Speed)
+    ];
+    
+    for (let i = 0; i < sources.length; i++) {
+        const url = sources[i];
+        console.log(`Downloading Japanese font from Source ${i + 1}: ${url}`);
+        try {
+            // Apply 5 seconds timeout per source to prevent freezing
+            const response = await fetchWithTimeout(url, { timeout: 5000 });
+            if (!response.ok) throw new Error(`HTTP status ${response.status}`);
+            
+            const arrayBuffer = await response.arrayBuffer();
+            state.japaneseFontBytes = new Uint8Array(arrayBuffer);
+            
+            updateFontStatusUI(true, '自動読込済');
+            console.log(`Japanese font loaded successfully from Source ${i + 1}.`);
+            return true;
+        } catch (err) {
+            console.warn(`Source ${i + 1} failed to load:`, err.message);
+            // Fall through to next source
+        }
     }
+    
+    console.error('All Japanese font sources failed to load.');
+    updateFontStatusUI(false, '読込失敗（手動推奨）');
+    return false;
 }
 
 // --- File Import (Drag & Drop) ---

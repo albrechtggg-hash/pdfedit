@@ -1035,3 +1035,55 @@ input[type="color"]::-webkit-color-swatch {
         height: 600px;
     }
 }
+
+/* Custom Font Form Group styles */
+.custom-font-group {
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 8px;
+    padding: 12px;
+    margin-top: 16px;
+    margin-bottom: 8px !important;
+}
+
+.font-label {
+    display: flex !important;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+}
+
+.label-badge {
+    font-size: 10px;
+    padding: 3px 8px;
+    border-radius: 12px;
+    font-weight: 600;
+}
+
+.label-badge.font-status-badge {
+    background: rgba(239, 68, 68, 0.1);
+    color: var(--color-danger);
+    border: 1px solid rgba(239, 68, 68, 0.2);
+}
+
+.label-badge.font-status-badge.loaded {
+    background: rgba(16, 185, 129, 0.15);
+    color: var(--color-success);
+    border: 1px solid rgba(16, 185, 129, 0.2);
+}
+
+.font-file-input-field {
+    font-size: 11px;
+    background: rgba(0, 0, 0, 0.2) !important;
+    border: 1px solid rgba(255, 255, 255, 0.05) !important;
+    border-radius: 6px;
+    padding: 6px 10px !important;
+    color: var(--text-muted);
+    cursor: pointer;
+    margin-top: 4px;
+}
+
+.font-file-input-field:focus {
+    border-color: var(--color-secondary) !important;
+}
+
