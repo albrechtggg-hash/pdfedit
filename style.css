@@ -796,6 +796,86 @@ input[type="color"]::-webkit-color-swatch {
     background: rgba(248, 113, 113, 0.1);
 }
 
+/* Annotation list actions & edit mode */
+.annotation-item-actions {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.annotation-action-btn {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 4px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    transition: var(--transition-smooth);
+}
+
+.annotation-action-btn.edit-btn:hover {
+    color: var(--color-primary-light);
+    background: rgba(99, 102, 241, 0.15);
+}
+
+.annotation-action-btn.delete-btn:hover {
+    color: var(--color-danger);
+    background: rgba(239, 68, 68, 0.1);
+}
+
+.annotation-item.editing-highlight {
+    background: rgba(99, 102, 241, 0.1);
+    border-left: 3px solid var(--color-primary);
+    padding-left: 7px; /* Adjust padding for border */
+}
+
+.editing-badge {
+    background: var(--color-primary-dark);
+    color: white;
+    font-size: 9px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    margin-left: 6px;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.edit-mode-notice {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    background: rgba(168, 85, 247, 0.1);
+    border-bottom: 1px solid rgba(168, 85, 247, 0.2);
+    color: var(--color-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
+.cancel-edit-btn {
+    background: rgba(168, 85, 247, 0.15);
+    border: 1px solid rgba(168, 85, 247, 0.3);
+    color: var(--color-secondary);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: var(--transition-smooth);
+}
+
+.cancel-edit-btn:hover {
+    background: rgba(168, 85, 247, 0.25);
+    color: white;
+}
+
+/* Edit mode active styling for Apply button */
+.primary-btn.edit-mode-active {
+    background: linear-gradient(135deg, var(--color-secondary), var(--color-primary));
+    box-shadow: 0 4px 15px rgba(168, 85, 247, 0.35);
+}
+
 /* Panel Header of Preview */
 .panel-header {
     display: flex;

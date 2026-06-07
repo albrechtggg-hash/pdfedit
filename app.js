@@ -24,6 +24,7 @@ const state = {
     // Japanese Font Data
     japaneseFontBytes: null, // Holds IPAexGothic font arrayBuffer
     pageMapping: [],         // Map current UI page index to original absolute page index (0-indexed)
+    editingAnnotationId: null, // Track which annotation is currently being edited (null = new annotation mode)
 };
 
 // UI Element References
@@ -170,9 +171,11 @@ async function loadJapaneseFont() {
     if (state.japaneseFontBytes) return true; // Already loaded
     
     // Multiple CDN sources to prevent DNS/CORS blocks
+    // Primary source is IPA Gothic (ipag.ttf) which is the standard equal-width Gothic font equivalent to MS Gothic.
     const sources = [
-        'https://cdn.jsdelivr.net/gh/taichi/umlbot@master/.fonts/ipaexg.ttf', // Primary: IPAex Gothic (GitHub Host via jsDelivr)
-        'https://cdn.jsdelivr.net/gh/googlefonts/noto-fonts@master/hinted/ttf/NotoSansJP/NotoSansJP-Regular.ttf' // Backup: Noto Sans JP Regular
+        'https://cdn.jsdelivr.net/gh/hyoshiok/ttf-ipafont@master/ipag.ttf', // Primary: IPA Gothic (MS Gothic equivalent)
+        'https://cdn.jsdelivr.net/gh/taichi/umlbot@master/.fonts/ipaexg.ttf', // Backup 1: IPAex Gothic
+        'https://cdn.jsdelivr.net/gh/googlefonts/noto-fonts@master/hinted/ttf/NotoSansJP/NotoSansJP-Regular.ttf' // Backup 2: Noto Sans JP Regular
     ];
     
     for (let i = 0; i < sources.length; i++) {
@@ -802,7 +805,7 @@ function hexToRgb(hex) {
 async function applyPdfModifications(addFromForm = true) {
     if (!state.originalPdfBytes) return;
     
-    // --- Step 1: If adding from form, create new annotation entry ---
+    // --- Step 1: If adding from form, create or update annotation entry ---
     // Only parse the form if the active tab is "tab-text" to prevent duplicate insertions when applying other edits
     if (addFromForm) {
         const activeTabBtn = document.querySelector('.tab-btn.active');
@@ -826,22 +829,15 @@ async function applyPdfModifications(addFromForm = true) {
                 
                 const posType = document.querySelector('input[name="text-pos-type"]:checked').value;
                 
+                // Map the currently selected UI page (relative to current display) to the original absolute page number
                 const uiPage = parseInt(elements.textPage.value) || 1;
-                let originalPage = uiPage;
+                const originalPage = (state.pageMapping && state.pageMapping[uiPage - 1] !== undefined)
+                    ? state.pageMapping[uiPage - 1] + 1
+                    : uiPage;
                 
-                // Only map relative UI page to original absolute page when we are viewing and adding from the "Edited" preview mode.
-                // In "Original" preview mode, the UI page selection directly corresponds to the original absolute page.
-                if (state.currentViewMode === 'edited') {
-                    originalPage = (state.pageMapping && state.pageMapping[uiPage - 1] !== undefined)
-                        ? state.pageMapping[uiPage - 1] + 1
-                        : uiPage;
-                }
-                
-                // Add a new annotation to the list, mapping it to the absolute page of the original PDF
-                state.textAnnotations.push({
-                    id: ++state.annotationCounter,
+                const annotationData = {
                     text: text,
-                    page: originalPage, // Map to original absolute page!
+                    page: originalPage,
                     size: parseInt(elements.textSize.value) || 14,
                     color: elements.textColor.value,
                     posType: posType,
@@ -849,6 +845,27 @@ async function applyPdfModifications(addFromForm = true) {
                     x: parseInt(elements.textX.value) || 0,
                     y: parseInt(elements.textY.value) || 0,
                 });
+                
+                if (state.editingAnnotationId !== null) {
+                    // Edit Mode: Update existing annotation
+                    const annIndex = state.textAnnotations.findIndex(a => a.id === state.editingAnnotationId);
+                    if (annIndex !== -1) {
+                        state.textAnnotations[annIndex] = {
+                            ...state.textAnnotations[annIndex],
+                            ...annotationData
+                        };
+                    }
+                    // Clear editing state
+                    state.editingAnnotationId = null;
+                    elements.applyBtn.innerHTML = '<i class="fa-solid fa-gears"></i> 編集を適用する';
+                    elements.applyBtn.classList.remove('edit-mode-active');
+                } else {
+                    // New Mode: Add a new annotation to the list, mapping it to the absolute page of the original PDF
+                    state.textAnnotations.push({
+                        id: ++state.annotationCounter,
+                        ...annotationData
+                    });
+                }
                 
                 // Clear the input text field to prevent double insertion on subsequent tab applies
                 elements.textContent.value = '';
@@ -1040,25 +1057,122 @@ function renderAnnotationList() {
     
     const preview = (t) => t.length > 18 ? t.substring(0, 18) + '…' : t;
     
+    // Add notice if we are in Edit Mode
+    let editModeNotice = '';
+    if (state.editingAnnotationId !== null) {
+        editModeNotice = `
+            <div class="edit-mode-notice">
+                <span><i class="fa-solid fa-pen-to-square"></i> テキスト編集モード中</span>
+                <button type="button" class="cancel-edit-btn" onclick="cancelEditAnnotation()" title="編集をキャンセル">キャンセル</button>
+            </div>
+        `;
+    }
+    
     list.innerHTML = `
         <div class="annotation-list-header">
             <i class="fa-solid fa-layer-group"></i>
             <span>追加済みテキスト（${state.textAnnotations.length}件）</span>
         </div>
-        ${state.textAnnotations.map(ann => `
-            <div class="annotation-item">
-                <div class="annotation-color-dot" style="background:${ann.color}"></div>
-                <div class="annotation-info">
-                    <span class="annotation-text-preview">${preview(ann.text)}</span>
-                    <span class="annotation-meta">${ann.page}P · ${ann.size}px · ${posLabel(ann)}</span>
+        ${editModeNotice}
+        ${state.textAnnotations.map(ann => {
+            const isEditing = ann.id === state.editingAnnotationId;
+            return `
+                <div class="annotation-item ${isEditing ? 'editing-highlight' : ''}">
+                    <div class="annotation-color-dot" style="background:${ann.color}"></div>
+                    <div class="annotation-info">
+                        <span class="annotation-text-preview">${preview(ann.text)} ${isEditing ? '<span class="editing-badge">編集中</span>' : ''}</span>
+                        <span class="annotation-meta">${ann.page}P · ${ann.size}px · ${posLabel(ann)}</span>
+                    </div>
+                    <div class="annotation-item-actions">
+                        <button type="button" class="annotation-action-btn edit-btn" onclick="startEditAnnotation(${ann.id})" title="この追記を編集">
+                            <i class="fa-solid fa-pencil"></i>
+                        </button>
+                        <button type="button" class="annotation-action-btn delete-btn" onclick="deleteAnnotation(${ann.id})" title="この追記を削除">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
                 </div>
-                <button class="annotation-delete-btn" onclick="deleteAnnotation(${ann.id})" title="この追記を削除">
-                    <i class="fa-solid fa-xmark"></i>
-                </button>
-            </div>
-        `).join('')}
+            `;
+        }).join('')}
     `;
 }
+
+// Start editing a specific annotation (populates form fields)
+function startEditAnnotation(id) {
+    const ann = state.textAnnotations.find(a => a.id === id);
+    if (!ann) return;
+    
+    // Set editing state
+    state.editingAnnotationId = id;
+    
+    // Switch to Text Tab to make sure user sees the form
+    const tabBtnText = document.querySelector('.tab-btn[data-tab="tab-text"]');
+    if (tabBtnText) tabBtnText.click();
+    
+    // Populate form with current annotation values
+    elements.textContent.value = ann.text;
+    elements.textSize.value = ann.size;
+    elements.textColor.value = ann.color;
+    elements.colorHex.textContent = ann.color.toLowerCase();
+    
+    // If the page is currently in range, map it back to UI page index
+    let uiPage = ann.page;
+    if (state.pageMapping && state.pageMapping.length > 0) {
+        // Look up where this original absolute page index sits in the current pageMapping
+        const idx = state.pageMapping.indexOf(ann.page - 1);
+        if (idx !== -1) {
+            uiPage = idx + 1;
+        }
+    }
+    
+    elements.textPage.value = uiPage;
+    state.selectedPageNum = uiPage;
+    
+    // Set Position Mode radio
+    const radioPos = document.querySelector(`input[name="text-pos-type"][value="${ann.posType}"]`);
+    if (radioPos) {
+        radioPos.checked = true;
+        handlePositionModeChange(ann.posType);
+    }
+    
+    if (ann.posType === 'preset') {
+        state.textPresetPosition = ann.presetPos;
+        elements.presetBtns.forEach(btn => {
+            btn.classList.remove('active');
+            if (btn.dataset.pos === ann.presetPos) {
+                btn.classList.add('active');
+            }
+        });
+    } else {
+        elements.textX.value = ann.x;
+        elements.textY.value = ann.y;
+    }
+    
+    // Update Apply button text to reflect Edit Mode
+    elements.applyBtn.innerHTML = '<i class="fa-solid fa-check"></i> 変更を確定する';
+    elements.applyBtn.classList.add('edit-mode-active');
+    
+    // Scroll to panel top to ensure form visibility
+    document.querySelector('.control-panel').scrollTop = 0;
+    
+    renderAnnotationList();
+}
+
+// Cancel current editing session
+function cancelEditAnnotation() {
+    state.editingAnnotationId = null;
+    
+    // Reset form fields
+    elements.textContent.value = '';
+    elements.applyBtn.innerHTML = '<i class="fa-solid fa-gears"></i> 編集を適用する';
+    elements.applyBtn.classList.remove('edit-mode-active');
+    
+    renderAnnotationList();
+}
+
+// Expose functions globally for inline HTML onclick handlers
+window.startEditAnnotation = startEditAnnotation;
+window.cancelEditAnnotation = cancelEditAnnotation;
 
 // Remove a specific annotation and re-render the PDF
 async function deleteAnnotation(id) {
