@@ -1,5 +1,4 @@
-// Initialize PDF.js Worker
-pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
+// Forced Fake Worker Mode: Do not set GlobalWorkerOptions.workerSrc to run everything on the main thread, bypassing all browser security/CORS restrictions completely.
 
 // Application State
 const state = {
@@ -18,8 +17,13 @@ const state = {
     clickedCoords: null,     // Track coordinate-based clicks on Canvas
     textPresetPosition: 'middle-center', // Selected preset position
     
+    // Text Annotation List (accumulated, applied fresh from original each time)
+    textAnnotations: [],     // Array of {id, text, page, size, color, posType, presetPos, x, y}
+    annotationCounter: 0,    // Auto-increment ID for annotations
+    
     // Japanese Font Data
     japaneseFontBytes: null, // Holds IPAexGothic font arrayBuffer
+    pageMapping: [],         // Map current UI page index to original absolute page index (0-indexed)
 };
 
 // UI Element References
@@ -167,8 +171,8 @@ async function loadJapaneseFont() {
     
     // Multiple CDN sources to prevent DNS/CORS blocks
     const sources = [
-        'https://cdn.jsdelivr.net/npm/@chpiron/pdf-lib-japanese-fonts@1.0.0/fonts/IPAexGothic.ttf', // Primary: IPAex Gothic
-        'https://fonts.gstatic.com/s/notosansjp/v52/-oxzgrpxgTSB6b3dPHur2uybce0.ttf' // Backup: Noto Sans JP from Google (High Speed)
+        'https://cdn.jsdelivr.net/gh/taichi/umlbot@master/.fonts/ipaexg.ttf', // Primary: IPAex Gothic (GitHub Host via jsDelivr)
+        'https://cdn.jsdelivr.net/gh/googlefonts/noto-fonts@master/hinted/ttf/NotoSansJP/NotoSansJP-Regular.ttf' // Backup: Noto Sans JP Regular
     ];
     
     for (let i = 0; i < sources.length; i++) {
@@ -254,11 +258,15 @@ async function handlePdfUpload(file) {
         const arrayBuffer = await file.arrayBuffer();
         state.originalPdfBytes = new Uint8Array(arrayBuffer);
         state.editedPdfBytes = null; // reset output
+        state.basePdfBytes = state.originalPdfBytes; // base for first edit
         
         // Load in PDF.js for rendering
         // Use .slice() to copy the buffer and avoid ownership transfer to Web Worker
         state.originalPdfDoc = await pdfjsLib.getDocument({ data: state.originalPdfBytes.slice() }).promise;
         state.editedPdfDoc = null;
+        
+        // Initialize page mapping: 1-to-1 matching original pages
+        state.pageMapping = Array.from({ length: state.originalPdfDoc.numPages }, (_, i) => i);
         
         // Populate UI
         updateFileInfoUI();
@@ -380,6 +388,28 @@ function updatePagesRangeFromCheckboxes() {
     elements.pagesRange.value = rangeString;
 }
 
+// Dynamically update textPage dropdown options based on current PDF page count
+function updateTextPageSelector(numPages) {
+    const currentVal = parseInt(elements.textPage.value) || 1;
+    
+    elements.textPage.innerHTML = '';
+    for (let i = 1; i <= numPages; i++) {
+        const opt = document.createElement('option');
+        opt.value = i;
+        opt.textContent = `${i} ページ / 全 ${numPages} ページ`;
+        elements.textPage.appendChild(opt);
+    }
+    
+    // Preserve selection if possible, otherwise default to maximum page count
+    if (currentVal <= numPages) {
+        elements.textPage.value = currentVal;
+        state.selectedPageNum = currentVal;
+    } else {
+        elements.textPage.value = numPages;
+        state.selectedPageNum = numPages;
+    }
+}
+
 // Reset UI state to empty app
 function resetAppToInitial() {
     state.originalPdfBytes = null;
@@ -388,6 +418,9 @@ function resetAppToInitial() {
     state.editedPdfDoc = null;
     state.fileName = '';
     state.fileSize = 0;
+    state.textAnnotations = [];
+    state.annotationCounter = 0;
+    state.pageMapping = [];
     
     elements.pdfDropzone.classList.remove('hidden');
     elements.fileInfoBar.classList.add('hidden');
@@ -409,6 +442,9 @@ function resetAppToInitial() {
     elements.textContent.value = '';
     elements.pagesRange.value = '';
     elements.pageCheckboxList.innerHTML = '<p class="empty-list-text">PDFを読み込むとページ一覧が表示されます</p>';
+    
+    // Clear annotation list UI
+    renderAnnotationList();
     
     hideLoading();
 }
@@ -471,10 +507,9 @@ async function renderPdfPreview(pdfDoc) {
 // Compute PDF points coordinate from Canvas DOM click
 function setupCanvasCoordinatesClick(canvas, pageNum, viewport) {
     canvas.addEventListener('click', (e) => {
-        // Only allow clicking coordinates when original view mode is active, 
-        // and text tab is currently open
+        // Allow clicking coordinates when the text tab is active (both Original and Edited views supported!)
         const activeTab = document.querySelector('.tab-btn.active').dataset.tab;
-        if (state.currentViewMode !== 'original' || activeTab !== 'tab-text') {
+        if (activeTab !== 'tab-text') {
             return;
         }
         
@@ -568,18 +603,26 @@ function setupTabInteractions() {
     
     // Original / Edited tab toggle
     elements.btnPreviewOriginal.addEventListener('click', () => {
-        if (state.currentViewMode === 'original' || !state.originalPdfDoc) return;
+        if (!state.originalPdfDoc) return;
         state.currentViewMode = 'original';
         elements.btnPreviewOriginal.classList.add('active');
         elements.btnPreviewEdited.classList.remove('active');
+        
+        // Sync text insertion page dropdown to show all original pages
+        updateTextPageSelector(state.originalPdfDoc.numPages);
+        
         renderPdfPreview(state.originalPdfDoc);
     });
     
     elements.btnPreviewEdited.addEventListener('click', () => {
-        if (state.currentViewMode === 'edited' || elements.btnPreviewEdited.classList.contains('disabled') || !state.editedPdfDoc) return;
+        if (elements.btnPreviewEdited.classList.contains('disabled') || !state.editedPdfDoc) return;
         state.currentViewMode = 'edited';
         elements.btnPreviewEdited.classList.add('active');
         elements.btnPreviewOriginal.classList.remove('active');
+        
+        // Sync text insertion page dropdown to show only remaining edited pages
+        updateTextPageSelector(state.editedPdfDoc.numPages);
+        
         renderPdfPreview(state.editedPdfDoc);
     });
 }
@@ -701,7 +744,7 @@ function resetMergeFile() {
 // --- Action Controls (Apply changes & Reset) ---
 function setupActions() {
     elements.applyBtn.addEventListener('click', () => {
-        applyPdfModifications();
+        applyPdfModifications(true);
     });
     
     elements.resetBtn.addEventListener('click', () => {
@@ -713,6 +756,11 @@ function setupActions() {
             checkboxes.forEach(cb => cb.checked = true);
             resetMergeFile();
             
+            // Clear annotation list
+            state.textAnnotations = [];
+            state.annotationCounter = 0;
+            renderAnnotationList();
+            
             // Re-render original
             state.editedPdfBytes = null;
             state.editedPdfDoc = null;
@@ -722,6 +770,12 @@ function setupActions() {
             elements.btnPreviewEdited.classList.remove('active');
             elements.btnPreviewEdited.classList.add('disabled');
             elements.previewFooter.classList.add('hidden');
+            
+            // Reset page mapping to original
+            state.pageMapping = Array.from({ length: state.originalPdfDoc.numPages }, (_, i) => i);
+            
+            // Restore page selectors to original PDF state
+            populatePageSelectors();
             
             renderPdfPreview(state.originalPdfDoc);
         }
@@ -743,127 +797,77 @@ function hexToRgb(hex) {
 }
 
 // Master execution method using PDF-lib
-async function applyPdfModifications() {
+// addFromForm=true: reads the form and adds a new annotation entry
+// addFromForm=false: re-applies existing annotation list only (e.g. after delete)
+async function applyPdfModifications(addFromForm = true) {
     if (!state.originalPdfBytes) return;
     
-    // Check if text has Japanese characters
-    const text = elements.textContent.value.trim();
-    const hasJapanese = /[^\x00-\x7F]/.test(text);
-    
-    // Proactively download font if text contains Japanese and font is not loaded yet
-    if (text && hasJapanese && !state.japaneseFontBytes) {
-        showLoading('日本語フォントをダウンロード中（初回のみ数秒かかります）...');
-        const loaded = await loadJapaneseFont();
-        hideLoading();
+    // --- Step 1: If adding from form, create new annotation entry ---
+    // Only parse the form if the active tab is "tab-text" to prevent duplicate insertions when applying other edits
+    if (addFromForm) {
+        const activeTabBtn = document.querySelector('.tab-btn.active');
+        const activeTab = activeTabBtn ? activeTabBtn.dataset.tab : '';
         
-        if (!loaded) {
-            alert('日本語フォント（IPAexGothic）の読み込みに失敗しました。\nネットワーク接続がオフラインであるか、CORS制約によりブロックされた可能性があります。\n\n対策：\n1. しばらく時間を置いてから再度お試しください。\n2. 半角英数字（アルファベット、数字）のみの入力に切り替えてください。');
-            return; // Abort
+        if (activeTab === 'tab-text') {
+            const text = elements.textContent.value.trim();
+            if (text) {
+                const hasJapanese = /[^\x00-\x7F]/.test(text);
+                
+                // Proactively download font if text contains Japanese and font is not loaded yet
+                if (hasJapanese && !state.japaneseFontBytes) {
+                    showLoading('日本語フォントをダウンロード中（初回のみ数秒かかります）...');
+                    const loaded = await loadJapaneseFont();
+                    hideLoading();
+                    if (!loaded) {
+                        alert('日本語フォント（IPAexGothic）の読み込みに失敗しました。\nネットワーク接続がオフラインか、CORS制約によりブロックされた可能性があります。\n\n対策：\n1. しばらく時間を置いてから再試行してください。\n2. 半角英数字のみの入力に切り替えてください。');
+                        return;
+                    }
+                }
+                
+                const posType = document.querySelector('input[name="text-pos-type"]:checked').value;
+                
+                const uiPage = parseInt(elements.textPage.value) || 1;
+                let originalPage = uiPage;
+                
+                // Only map relative UI page to original absolute page when we are viewing and adding from the "Edited" preview mode.
+                // In "Original" preview mode, the UI page selection directly corresponds to the original absolute page.
+                if (state.currentViewMode === 'edited') {
+                    originalPage = (state.pageMapping && state.pageMapping[uiPage - 1] !== undefined)
+                        ? state.pageMapping[uiPage - 1] + 1
+                        : uiPage;
+                }
+                
+                // Add a new annotation to the list, mapping it to the absolute page of the original PDF
+                state.textAnnotations.push({
+                    id: ++state.annotationCounter,
+                    text: text,
+                    page: originalPage, // Map to original absolute page!
+                    size: parseInt(elements.textSize.value) || 14,
+                    color: elements.textColor.value,
+                    posType: posType,
+                    presetPos: state.textPresetPosition,
+                    x: parseInt(elements.textX.value) || 0,
+                    y: parseInt(elements.textY.value) || 0,
+                });
+                
+                // Clear the input text field to prevent double insertion on subsequent tab applies
+                elements.textContent.value = '';
+            }
         }
     }
     
     showLoading('PDFに変更を適用しています...');
     
     try {
-        // Load original bytes using pdf-lib
+        // --- Step 2: Always load from ORIGINAL PDF (no cumulative base) ---
         let pdfDoc = await PDFLib.PDFDocument.load(state.originalPdfBytes);
         
-        // 1. Text Insertion Operation
-        const text = elements.textContent.value.trim();
-        if (text) {
-            const pageIndex = state.selectedPageNum - 1;
-            const totalPages = pdfDoc.getPageCount();
-            
-            if (pageIndex >= 0 && pageIndex < totalPages) {
-                const page = pdfDoc.getPage(pageIndex);
-                const { width, height } = page.getSize();
-                
-                const size = parseInt(elements.textSize.value) || 14;
-                const hexColor = elements.textColor.value;
-                const rgb = hexToRgb(hexColor);
-                
-                // Embed Japanese font if available, fallback to Helvetica
-                let customFont;
-                if (state.japaneseFontBytes) {
-                    // Register fontkit
-                    pdfDoc.registerFontkit(fontkit);
-                    customFont = await pdfDoc.embedFont(state.japaneseFontBytes);
-                } else {
-                    customFont = await pdfDoc.embedFont(PDFLib.StandardFonts.Helvetica);
-                }
-                
-                // Position calculations
-                let x = 100;
-                let y = 100;
-                
-                const posType = document.querySelector('input[name="text-pos-type"]:checked').value;
-                if (posType === 'preset') {
-                    // Approximate text size calculations
-                    const textWidth = customFont.widthOfTextAtSize(text, size);
-                    const textHeight = size; // standard height approx
-                    
-                    const padding = 25;
-                    switch (state.textPresetPosition) {
-                        case 'top-left':
-                            x = padding;
-                            y = height - textHeight - padding;
-                            break;
-                        case 'top-center':
-                            x = (width / 2) - (textWidth / 2);
-                            y = height - textHeight - padding;
-                            break;
-                        case 'top-right':
-                            x = width - textWidth - padding;
-                            y = height - textHeight - padding;
-                            break;
-                        case 'middle-left':
-                            x = padding;
-                            y = (height / 2) - (textHeight / 2);
-                            break;
-                        case 'middle-center':
-                            x = (width / 2) - (textWidth / 2);
-                            y = (height / 2) - (textHeight / 2);
-                            break;
-                        case 'middle-right':
-                            x = width - textWidth - padding;
-                            y = (height / 2) - (textHeight / 2);
-                            break;
-                        case 'bottom-left':
-                            x = padding;
-                            y = padding + 10; // offset a bit
-                            break;
-                        case 'bottom-center':
-                            x = (width / 2) - (textWidth / 2);
-                            y = padding + 10;
-                            break;
-                        case 'bottom-right':
-                            x = width - textWidth - padding;
-                            y = padding + 10;
-                            break;
-                    }
-                } else {
-                    x = parseInt(elements.textX.value) || 0;
-                    y = parseInt(elements.textY.value) || 0;
-                }
-                
-                // Draw text!
-                page.drawText(text, {
-                    x: x,
-                    y: y,
-                    size: size,
-                    font: customFont,
-                    color: PDFLib.rgb(rgb.r, rgb.g, rgb.b)
-                });
-            }
-        }
-        
-        // 2. Page Organizing / Exclusions (Delete / Split)
+        // --- Step 3: Page Organizing / Exclusions ---
         const rangeText = elements.pagesRange.value.trim();
         const totalPages = pdfDoc.getPageCount();
         let targetPages = [];
         
         if (rangeText && rangeText !== 'なし') {
-            // Parse custom page ranges e.g. "1-3, 5"
             const parts = rangeText.split(',');
             parts.forEach(part => {
                 part = part.trim();
@@ -875,67 +879,138 @@ async function applyPdfModifications() {
                         const low = Math.min(start, end);
                         const high = Math.max(start, end);
                         for (let p = low; p <= high; p++) {
-                            if (p >= 1 && p <= totalPages) {
-                                targetPages.push(p - 1); // 0-indexed
-                            }
+                            if (p >= 1 && p <= totalPages) targetPages.push(p - 1);
                         }
                     }
                 } else {
                     const pageNum = parseInt(part);
-                    if (!isNaN(pageNum) && pageNum >= 1 && pageNum <= totalPages) {
-                        targetPages.push(pageNum - 1);
-                    }
+                    if (!isNaN(pageNum) && pageNum >= 1 && pageNum <= totalPages) targetPages.push(pageNum - 1);
                 }
             });
-            
-            // Remove duplicates and sort
             targetPages = [...new Set(targetPages)].sort((a, b) => a - b);
         } else if (rangeText === 'なし') {
-            targetPages = []; // Clear all pages
+            targetPages = [];
         } else {
-            // Default: All checked ones
             const checkboxes = elements.pageCheckboxList.querySelectorAll('input[type="checkbox"]');
             checkboxes.forEach(cb => {
                 if (cb.checked) {
                     const pageNum = parseInt(cb.value);
-                    if (pageNum >= 1 && pageNum <= totalPages) {
-                        targetPages.push(pageNum - 1);
-                    }
+                    if (pageNum >= 1 && pageNum <= totalPages) targetPages.push(pageNum - 1);
                 }
             });
         }
         
-        // Create new compiled document if pages count modified
         if (targetPages.length < totalPages) {
             const newPdfDoc = await PDFLib.PDFDocument.create();
             const copiedPages = await newPdfDoc.copyPages(pdfDoc, targetPages);
             copiedPages.forEach(page => newPdfDoc.addPage(page));
             pdfDoc = newPdfDoc;
+            
+            // Update page mapping based on exclusion
+            state.pageMapping = [...targetPages];
+        } else {
+            // No exclusion — page mapping is 1-to-1 match of all original pages
+            state.pageMapping = Array.from({ length: totalPages }, (_, i) => i);
         }
         
-        // 3. Merging Additional PDF
+        // --- Step 4: Merge Additional PDF ---
         if (state.mergePdfBytes) {
             const externalPdfDoc = await PDFLib.PDFDocument.load(state.mergePdfBytes);
             const externalPageIndices = Array.from({ length: externalPdfDoc.getPageCount() }, (_, i) => i);
+            
+            // Append newly merged pages mapping as virtual indexes beyond the original PDF boundaries
+            const startIdx = state.originalPdfDoc ? state.originalPdfDoc.numPages : totalPages;
+            for (let i = 0; i < externalPdfDoc.getPageCount(); i++) {
+                state.pageMapping.push(startIdx + i);
+            }
+            
             const copiedExternalPages = await pdfDoc.copyPages(externalPdfDoc, externalPageIndices);
             copiedExternalPages.forEach(page => pdfDoc.addPage(page));
         }
         
-        // Save the resulting PDF
-        state.editedPdfBytes = await pdfDoc.save();
+        // --- Step 5: Apply ALL annotations in the list (on the final organized/merged PDF) ---
+        if (state.textAnnotations.length > 0) {
+            // Check if any annotation needs Japanese font
+            const needJapanese = state.textAnnotations.some(ann => /[^\x00-\x7F]/.test(ann.text));
+            
+            let japaneseFont = null;
+            let latinFont = null;
+            
+            // Embed fonts once for the whole document
+            if (needJapanese && state.japaneseFontBytes) {
+                pdfDoc.registerFontkit(fontkit);
+                japaneseFont = await pdfDoc.embedFont(state.japaneseFontBytes);
+            }
+            latinFont = await pdfDoc.embedFont(PDFLib.StandardFonts.Helvetica);
+            
+            for (const ann of state.textAnnotations) {
+                // ann.page is the original absolute page number (1-indexed)
+                const originalPageIndex = ann.page - 1;
+                
+                // Map the original absolute index back to the current organized/merged page index
+                const targetPageIndex = state.pageMapping.indexOf(originalPageIndex);
+                
+                // Skip if this page has been excluded in the page organizer
+                if (targetPageIndex === -1 || targetPageIndex >= pdfDoc.getPageCount()) continue;
+                
+                const page = pdfDoc.getPage(targetPageIndex);
+                const { width, height } = page.getSize();
+                const rgb = hexToRgb(ann.color);
+                
+                const hasJapanese = /[^\x00-\x7F]/.test(ann.text);
+                const font = (hasJapanese && japaneseFont) ? japaneseFont : latinFont;
+                
+                let x = 100, y = 100;
+                
+                if (ann.posType === 'preset') {
+                    const textWidth = font.widthOfTextAtSize(ann.text, ann.size);
+                    const textHeight = ann.size;
+                    const padding = 25;
+                    switch (ann.presetPos) {
+                        case 'top-left':     x = padding;                      y = height - textHeight - padding; break;
+                        case 'top-center':   x = (width/2) - (textWidth/2);   y = height - textHeight - padding; break;
+                        case 'top-right':    x = width - textWidth - padding;  y = height - textHeight - padding; break;
+                        case 'middle-left':  x = padding;                      y = (height/2) - (textHeight/2);  break;
+                        case 'middle-center':x = (width/2) - (textWidth/2);   y = (height/2) - (textHeight/2);  break;
+                        case 'middle-right': x = width - textWidth - padding;  y = (height/2) - (textHeight/2);  break;
+                        case 'bottom-left':  x = padding;                      y = padding + 10;                  break;
+                        case 'bottom-center':x = (width/2) - (textWidth/2);   y = padding + 10;                  break;
+                        case 'bottom-right': x = width - textWidth - padding;  y = padding + 10;                  break;
+                    }
+                } else {
+                    x = ann.x;
+                    y = ann.y;
+                }
+                
+                page.drawText(ann.text, {
+                    x: x,
+                    y: y,
+                    size: ann.size,
+                    font: font,
+                    color: PDFLib.rgb(rgb.r, rgb.g, rgb.b)
+                });
+            }
+        }
         
-        // Re-load in PDF.js for render previewing
-        // Use .slice() to copy the buffer and avoid ownership transfer to Web Worker
+        // --- Step 6: Save & Render ---
+        state.editedPdfBytes = await pdfDoc.save();
         state.editedPdfDoc = await pdfjsLib.getDocument({ data: state.editedPdfBytes.slice() }).promise;
         
-        // Transition to Edited Tab and View
-        elements.btnPreviewEdited.classList.remove('disabled');
-        elements.btnPreviewEdited.click(); // programmatically click it to render
+        // Dynamically update textPage selector options based on new PDF page count
+        updateTextPageSelector(state.editedPdfDoc.numPages);
         
-        // Display download panel
+        elements.btnPreviewEdited.classList.remove('disabled');
+        elements.btnPreviewEdited.click();
         elements.previewFooter.classList.remove('hidden');
         
+        // Update annotation list UI
+        renderAnnotationList();
+        
     } catch (err) {
+        // Roll back: if we just added an annotation and it failed, remove it
+        if (addFromForm && state.textAnnotations.length > 0) {
+            state.textAnnotations.pop();
+        }
         console.error('PDF編集適用エラー:', err);
         alert('PDFの編集適用中にエラーが発生しました: ' + err.message);
     } finally {
@@ -943,9 +1018,132 @@ async function applyPdfModifications() {
     }
 }
 
-// Download PDF as Blob
-function downloadEditedPdf() {
+// Render the list of added text annotations below the form
+function renderAnnotationList() {
+    const list = document.getElementById('annotation-list');
+    if (!list) return;
+    
+    if (state.textAnnotations.length === 0) {
+        list.innerHTML = '';
+        return;
+    }
+    
+    const posLabel = (ann) => {
+        if (ann.posType !== 'preset') return `X:${ann.x} / Y:${ann.y}`;
+        const labels = {
+            'top-left': '左上', 'top-center': '上中央', 'top-right': '右上',
+            'middle-left': '左中', 'middle-center': '中央', 'middle-right': '右中',
+            'bottom-left': '左下', 'bottom-center': '下中央', 'bottom-right': '右下',
+        };
+        return labels[ann.presetPos] || ann.presetPos;
+    };
+    
+    const preview = (t) => t.length > 18 ? t.substring(0, 18) + '…' : t;
+    
+    list.innerHTML = `
+        <div class="annotation-list-header">
+            <i class="fa-solid fa-layer-group"></i>
+            <span>追加済みテキスト（${state.textAnnotations.length}件）</span>
+        </div>
+        ${state.textAnnotations.map(ann => `
+            <div class="annotation-item">
+                <div class="annotation-color-dot" style="background:${ann.color}"></div>
+                <div class="annotation-info">
+                    <span class="annotation-text-preview">${preview(ann.text)}</span>
+                    <span class="annotation-meta">${ann.page}P · ${ann.size}px · ${posLabel(ann)}</span>
+                </div>
+                <button class="annotation-delete-btn" onclick="deleteAnnotation(${ann.id})" title="この追記を削除">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+        `).join('')}
+    `;
+}
+
+// Remove a specific annotation and re-render the PDF
+async function deleteAnnotation(id) {
+    state.textAnnotations = state.textAnnotations.filter(a => a.id !== id);
+    
+    if (state.textAnnotations.length === 0 && !state.mergePdfBytes) {
+        // Nothing left — revert to original view
+        renderAnnotationList();
+        state.editedPdfBytes = null;
+        state.editedPdfDoc = null;
+        state.currentViewMode = 'original';
+        elements.btnPreviewOriginal.classList.add('active');
+        elements.btnPreviewEdited.classList.remove('active');
+        elements.btnPreviewEdited.classList.add('disabled');
+        elements.previewFooter.classList.add('hidden');
+        
+        // Reset page mapping to original
+        state.pageMapping = Array.from({ length: state.originalPdfDoc.numPages }, (_, i) => i);
+        
+        // Restore page selectors to original PDF state
+        populatePageSelectors();
+        
+        renderPdfPreview(state.originalPdfDoc);
+        return;
+    }
+    
+    // Re-apply remaining annotations
+    await applyPdfModifications(false);
+}
+
+// Download PDF as Blob with custom filename and directory selection (using modern File System Access API)
+async function downloadEditedPdf() {
     if (!state.editedPdfBytes) return;
+    
+    // Generate default suggested filename
+    const originalNameBase = state.fileName.endsWith('.pdf') 
+        ? state.fileName.slice(0, -4) 
+        : state.fileName;
+    const defaultSuggestedName = `${originalNameBase}_edited.pdf`;
+    
+    // Method 1: Use modern File System Access API (allows Directory selection and Filename specification)
+    if ('showSaveFilePicker' in window) {
+        try {
+            const options = {
+                suggestedName: defaultSuggestedName,
+                types: [{
+                    description: 'PDF Document',
+                    accept: {
+                        'application/pdf': ['.pdf']
+                    }
+                }]
+            };
+            
+            // Prompt user with OS standard "Save As" dialog allowing folder/filename selection
+            const handle = await window.showSaveFilePicker(options);
+            
+            showLoading('PDFファイルを保存中...');
+            
+            const writable = await handle.createWritable();
+            await writable.write(state.editedPdfBytes);
+            await writable.close();
+            
+            hideLoading();
+            console.log('PDF saved successfully via File System Access API');
+            return; // Exit on successful modern save
+        } catch (err) {
+            hideLoading();
+            // If the user cancelled the dialog, just abort quietly
+            if (err.name === 'AbortError') {
+                console.log('Save operation aborted by user');
+                return;
+            }
+            console.warn('File System Access API failed or blocked, falling back to legacy download:', err);
+        }
+    }
+    
+    // Method 2: Fallback for older browsers or if API is blocked (shows prompt dialog for custom filename)
+    const userFileName = prompt('保存するPDFのファイル名を入力してください（.pdf は自動付与されます）:', defaultSuggestedName.slice(0, -4));
+    
+    // Exit if user cancelled the prompt
+    if (userFileName === null) return;
+    
+    const finalFileName = userFileName.trim() === '' 
+        ? defaultSuggestedName 
+        : `${userFileName.trim()}.pdf`;
     
     try {
         const blob = new Blob([state.editedPdfBytes], { type: 'application/pdf' });
@@ -953,12 +1151,7 @@ function downloadEditedPdf() {
         
         const a = document.createElement('a');
         a.href = url;
-        
-        // Inject prefix into the original filename
-        const originalNameBase = state.fileName.endsWith('.pdf') 
-            ? state.fileName.slice(0, -4) 
-            : state.fileName;
-        a.download = `${originalNameBase}_edited.pdf`;
+        a.download = finalFileName;
         
         document.body.appendChild(a);
         a.click();
@@ -984,3 +1177,14 @@ function showLoading(text) {
 function hideLoading() {
     elements.loadingOverlay.classList.add('hidden');
 }
+
+// Global Error Handlers to display unexpected JavaScript exceptions immediately on user's screen
+window.addEventListener('error', (event) => {
+    console.error('PaperCraft PDF Global Error:', event.error);
+    alert(`システムエラーが発生しました。\nエラー内容: ${event.message}\n場所: ${event.filename} (行: ${event.lineno})`);
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+    console.error('PaperCraft PDF Unhandled Rejection:', event.reason);
+    alert(`非同期エラーが発生しました。\nエラー内容: ${event.reason ? event.reason.message || event.reason : '不明なエラー'}`);
+});

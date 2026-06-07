@@ -134,6 +134,16 @@
                                 </div>
                             </div>
                             
+                            <!-- Custom Japanese Font Upload Option -->
+                            <div class="form-group custom-font-group">
+                                <label for="font-file-input" class="font-label">
+                                    <span class="label-main">日本語フォントファイル (.ttf / .otf) </span>
+                                    <span class="label-badge font-status-badge" id="font-status-badge">未読込（自動DL待機）</span>
+                                </label>
+                                <input type="file" id="font-file-input" accept=".ttf,.otf" class="font-file-input-field">
+                                <p class="help-text font-help-text"><i class="fa-solid fa-circle-info"></i> ※オフライン環境や、自動DLがフリーズする場合は、PCからお好きな日本語フォントファイル（例: TTFフォント）を選択して適用できます。</p>
+                            </div>
+                            
                             <!-- Position: Preset -->
                             <div class="pos-config" id="pos-preset-config">
                                 <label>配置位置</label>
@@ -164,6 +174,9 @@
                                 </div>
                                 <p class="help-text"><i class="fa-solid fa-circle-info"></i> PDFの左下を原点 (0, 0) とします。プレビュー上をクリックして位置を指定することも可能です。</p>
                             </div>
+
+                            <!-- Added Annotations List -->
+                            <div id="annotation-list" class="annotation-list"></div>
                         </div>
 
                         <!-- Tab: Pages Organizer (Delete & Split) -->
@@ -219,6 +232,11 @@
                         <button type="button" class="action-btn primary-btn pulse" id="apply-changes-btn">
                             <i class="fa-solid fa-gears"></i> 編集を適用する
                         </button>
+                    </div>
+                    <!-- Cumulative Edit Hint -->
+                    <div class="cumulative-hint">
+                        <i class="fa-solid fa-layer-group"></i>
+                        <span>「適用」後もフォームの値はそのまま保持されます。位置・サイズ・色などを変更して再度「適用」すると、前回の編集結果に重ねて追記できます。元に戻す場合は「変更をリセット」を押してください。</span>
                     </div>
                 </div>
             </section>

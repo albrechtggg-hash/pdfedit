@@ -695,6 +695,107 @@ input[type="color"]::-webkit-color-swatch {
     animation: pulse 2s infinite;
 }
 
+/* Cumulative edit mode hint banner */
+.cumulative-hint {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 12px;
+    padding: 10px 14px;
+    background: rgba(99, 102, 241, 0.08);
+    border: 1px solid rgba(99, 102, 241, 0.25);
+    border-radius: 8px;
+    color: var(--text-muted);
+    font-size: 11.5px;
+    line-height: 1.6;
+}
+
+.cumulative-hint i {
+    color: var(--color-primary);
+    font-size: 13px;
+    margin-top: 2px;
+    flex-shrink: 0;
+}
+
+/* Annotation list (added texts) */
+.annotation-list {
+    margin-top: 12px;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid rgba(99, 102, 241, 0.2);
+}
+
+.annotation-list-header {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 12px;
+    background: rgba(99, 102, 241, 0.12);
+    color: var(--color-primary);
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.annotation-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    background: rgba(255, 255, 255, 0.025);
+    border-top: 1px solid rgba(255, 255, 255, 0.04);
+    transition: background 0.15s;
+}
+
+.annotation-item:hover {
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.annotation-color-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.15);
+}
+
+.annotation-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.annotation-text-preview {
+    font-size: 12px;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.annotation-meta {
+    font-size: 10.5px;
+    color: var(--text-muted);
+}
+
+.annotation-delete-btn {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 3px 5px;
+    border-radius: 4px;
+    font-size: 12px;
+    transition: color 0.15s, background 0.15s;
+    flex-shrink: 0;
+}
+
+.annotation-delete-btn:hover {
+    color: #f87171;
+    background: rgba(248, 113, 113, 0.1);
+}
+
 /* Panel Header of Preview */
 .panel-header {
     display: flex;
@@ -1086,4 +1187,38 @@ input[type="color"]::-webkit-color-swatch {
 .font-file-input-field:focus {
     border-color: var(--color-secondary) !important;
 }
+
+/* Floating Live Text Preview Layer */
+.text-preview-overlay {
+    position: absolute;
+    pointer-events: none; /* Let clicks pass through to Canvas for coordinate picking */
+    border: 1.5px dashed var(--color-primary-light);
+    background: rgba(99, 102, 241, 0.12);
+    color: var(--text-main);
+    padding: 4px 8px;
+    border-radius: 6px;
+    white-space: pre; /* Keep line breaks and spaces */
+    user-select: none;
+    display: none;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.1);
+    z-index: 8;
+    transform: translate(0, -100%); /* Align bottom-left origin to match PDF-lib bottom-left coordinate Y offset */
+    transform-origin: bottom left;
+    transition: transform 0.05s linear; /* Responsive micro-movements */
+}
+
+.text-preview-overlay.active {
+    display: block;
+}
+
+/* Subtle glow for the live preview overlay */
+.text-preview-overlay::after {
+    content: '';
+    position: absolute;
+    inset: -1.5px;
+    border-radius: 6px;
+    box-shadow: 0 0 10px rgba(99, 102, 241, 0.3);
+    pointer-events: none;
+}
+
 
